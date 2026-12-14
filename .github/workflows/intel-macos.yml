@@ -1,0 +1,130 @@
+name: Intel macOS build (unofficial port)
+
+# Builds AudioSync.app for Intel Macs (x86_64, macOS 15+) with upstream's own
+# ./build.sh --no-install. Not an upstream workflow. The app is signed ad-hoc.
+on:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: Also run the Rust core tests and Tests/run-tests.sh
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*-intel.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intel-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    permissions:
+      contents: write   # gh release create, tag pushes only
+    env:
+      # Xcode 16.4 (Swift 6.1), the runner image's default; pinned so a changed default can't switch it.
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      RUST_VERSION: '1.99.1'   # upstream v0.9.4 CI pin
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Toolchain versions
+        run: |
+          uname -m
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Rust toolchain (rustup, preinstalled on the runner)
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustc --version
+
+      - name: Build core and app (./build.sh --no-install, ad-hoc signature)
+        env:
+          AUDIOSYNC_ADHOC: '1'
+        run: ./build.sh --no-install
+
+      - name: Architecture, minimum macOS and update gate
+        run: |
+          app=.build/app/AudioSync.app
+          exe="$app/Contents/MacOS/AudioSync"
+          echo "== lipo -info"
+          lipo -info "$exe"
+          echo "== build version"
+          vtool -show-build "$exe"
+          otool -l "$exe" | grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN' || true
+          echo "== Info.plist"
+          plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist"
+          lipo -archs "$exe" | grep -qx x86_64
+          # Updates are on only in --release builds; this one must not have the flag.
+          if plutil -extract AudioSyncReleaseBuild raw -o - "$app/Contents/Info.plist" >/dev/null 2>&1; then
+            echo "AudioSyncReleaseBuild is set: updater would be on" >&2
+            exit 1
+          fi
+          echo "update flag absent: updater off"
+
+      - name: Check the bundle
+        run: Tests/check-app-bundle.sh --signer adhoc .build/app/AudioSync.app
+
+      - name: Signature (as build.sh made it, hardened runtime and entitlements, ad-hoc)
+        run: |
+          app=.build/app/AudioSync.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | tee "$RUNNER_TEMP/codesign.txt"
+          codesign -d --entitlements - "$app" 2>&1 | head -40
+          grep -q 'Signature=adhoc' "$RUNNER_TEMP/codesign.txt"
+
+      - name: Package (zip + sha256)
+        id: pkg
+        run: |
+          ver=$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then label=${GITHUB_REF_NAME#v}; else label="$ver-intel-run${GITHUB_RUN_NUMBER}"; fi
+          name="AudioSync-$label-macos-x86_64"
+          mkdir -p dist
+          ditto -c -k --keepParent .build/app/AudioSync.app "dist/$name.zip"
+          (cd dist && shasum -a 256 "$name.zip" > "$name.zip.sha256" && cat "$name.zip.sha256")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Rust core tests
+        if: ${{ inputs.run_tests }}
+        run: cd core && cargo test --locked
+
+      - name: App test suites (Tests/run-tests.sh)
+        if: ${{ inputs.run_tests }}
+        run: Tests/run-tests.sh
+
+      - name: Release (tag pushes only)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.pkg.outputs.name }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<'EOF'
+          **Unofficial Intel Mac (x86_64) port of [AudioSync](https://github.com/yassersutojoyo/audiosync) v0.9.4** by yassersutojoyo and contributors. Not made or supported by the original author.
+
+          - macOS 15 or later, Intel Macs only. Signed ad-hoc (not notarized): the first open needs right-click > Open or System Settings > Privacy & Security > Open Anyway.
+          - Updates are switched off in this build.
+          - Licence GPL-3.0-or-later; the source for this binary is this repository at this tag. LICENSE and THIRD_PARTY_NOTICES.md are inside the app.
+          - Not confirmed on real hardware yet.
+          - Verify the download: `shasum -a 256 -c <file>.zip.sha256`
+          EOF
+          gh release create "$GITHUB_REF_NAME" "dist/$NAME.zip" "dist/$NAME.zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME (unofficial Intel build)" \
+            --notes-file "$RUNNER_TEMP/notes.md"
