@@ -1,3 +1,14 @@
+> ## Intel Mac port (unofficial)
+>
+> This fork is an **unofficial** port of [AudioSync](https://github.com/yassersutojoyo/audiosync) by **yassersutojoyo** and its contributors, for Intel Macs (x86_64, macOS 15 or later). It is not made, reviewed or supported by the original author: please don't report problems with this build to the upstream project.
+>
+> - Based on upstream release **v0.9.4**. The only changes are this note and a GitHub Actions workflow (`.github/workflows/intel-macos.yml`) that builds the app on an Intel runner with `./build.sh --no-install`, signs it ad-hoc and attaches a zip and SHA-256 to a release. No application source was changed.
+> - Licence: **GPL-3.0-or-later**, same as upstream. `LICENSE`, `THIRD_PARTY_NOTICES.md` and all credits are unchanged; this public repository is the corresponding source for every release binary.
+> - Update checks are off in this build (it is not made with `--release`), so it will never download the upstream Apple-silicon app over itself.
+> - Status: **untested on real Intel hardware** until the owner of this fork confirms otherwise.
+
+---
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="brand/audiosync-icon-dark.svg">
