@@ -109,8 +109,16 @@ jobs:
 
       - name: Install the pinned shellcheck (Tests/run-tests.sh requires it)
         if: ${{ inputs.run_tests }}
+        timeout-minutes: 10
         run: |
-          scripts/shellcheck.sh --install "$RUNNER_TEMP/shellcheck"
+          # Run 49261659699 failed here: curl could not resolve github.com (DNS) on all 6 tries.
+          # Retry the whole checksum-verified install a few times before giving up.
+          for attempt in 1 2 3; do
+            if scripts/shellcheck.sh --install "$RUNNER_TEMP/shellcheck"; then break; fi
+            if [ "$attempt" = 3 ]; then echo "shellcheck install failed 3 times" >&2; exit 1; fi
+            echo "shellcheck install attempt $attempt failed; retrying in 60 s"
+            sleep 60
+          done
           echo "$RUNNER_TEMP/shellcheck" >> "$GITHUB_PATH"
 
       - name: App test suites (Tests/run-tests.sh)
