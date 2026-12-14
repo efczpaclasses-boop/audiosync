@@ -102,7 +102,7 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-      - name: Rust core tests (release profile: the timing-matrix simulations take over 18 min in debug on this runner)
+      - name: Rust core tests (release profile, debug timing tests take over 18 min)
         if: ${{ inputs.run_tests }}
         timeout-minutes: 30
         run: cd core && cargo test --locked --release
