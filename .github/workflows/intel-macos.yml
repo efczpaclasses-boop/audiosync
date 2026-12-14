@@ -107,6 +107,12 @@ jobs:
         timeout-minutes: 30
         run: cd core && cargo test --locked --release
 
+      - name: Install the pinned shellcheck (Tests/run-tests.sh requires it)
+        if: ${{ inputs.run_tests }}
+        run: |
+          scripts/shellcheck.sh --install "$RUNNER_TEMP/shellcheck"
+          echo "$RUNNER_TEMP/shellcheck" >> "$GITHUB_PATH"
+
       - name: App test suites (Tests/run-tests.sh)
         if: ${{ inputs.run_tests }}
         timeout-minutes: 45
